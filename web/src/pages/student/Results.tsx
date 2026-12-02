@@ -46,7 +46,7 @@ export function StudentResults() {
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 }}>
         <div>
           <h1 className="h1">Results</h1>
-          <p className="sub">{d?.released ? `${d.title} · ${d.subtitle}` : d?.title ?? ''}</p>
+          <p className="sub">{d?.released ? `${d.title} · submitted ${d.submittedAt ? new Date(d.submittedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}` : d?.title ?? ''}</p>
         </div>
         {items.length > 1 && (
           <Seg

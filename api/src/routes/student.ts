@@ -7,12 +7,15 @@ import { one, q, tx, type Db } from '../db';
 import { conflict, forbidden, h, HttpError, invalid, notFound } from '../errors';
 import { verifySeb } from '../seb';
 import { audit, courseTeacherIds, notify } from '../services/audit';
-import { computeDeadline, effectiveLangs, examLangs, LOBBY_OPENS_BEFORE_MIN, refreshSnapshots, windowClosesAt } from '../services/exams';
+import { computeDeadline, effectiveLangs, examLangs, liveExamQuestions, LOBBY_OPENS_BEFORE_MIN, normSpec, refreshSnapshots, windowClosesAt } from '../services/exams';
 import { fullFiles, submitSession } from '../services/grading';
 import { isCode, langSchema, LANG_LABEL, normChoice } from '../services/questions';
 import { describeResponse, isAnswered, scoreChoice, studentOptions } from '../services/choice';
 import { runnerHealth, type FileMap, type Lang, type QuestionSpec } from '../services/runner';
 import { createRun, kick } from '../services/runs';
+
+/** Python, C and C++ Run/sample checks execute in the student's browser (see web/src/lib/localRunner.ts). */
+const BROWSER_LOCAL_LANGS: Lang[] = ['python', 'c', 'cpp'];
 
 export const studentRouter = Router();
 studentRouter.use(authenticate);
@@ -300,13 +303,33 @@ examRouter.get(
     const qcount = await one<{ n: number; p: number }>(`SELECT count(*)::int AS n, COALESCE(sum(points),0)::int AS p FROM exam_questions WHERE exam_id = $1`, [exam.id]);
     const session = await one(`SELECT status FROM exam_sessions WHERE exam_id = $1 AND student_id = $2`, [exam.id, req.user!.id]);
     const acc = await one(`SELECT extra_minutes FROM exam_accommodations WHERE exam_id = $1 AND student_id = $2`, [exam.id, req.user!.id]);
-    const snaps = (await q(`SELECT snapshot FROM exam_questions WHERE exam_id = $1`, [exam.id])).map((r: any) => r.snapshot);
-    // Draft previews refresh their snapshots on start, so fall back to the bank question type.
+    // Drafts (teacher previews) are not frozen yet: read the current bank version, not a stale or '{}' snapshot.
+    const snaps = (exam.status === 'draft' ? await liveExamQuestions(exam.id) : await q(`SELECT snapshot FROM exam_questions WHERE exam_id = $1`, [exam.id])).map((r: any) => normSpec(r.snapshot));
     const hasCode = snaps.some((sn: any) => !sn?.type || sn.type === 'code');
     const codingCount = snaps.filter((sn: any) => !sn?.type || sn.type === 'code').length;
     // Languages students can really use: allowed by the exam AND offered by at least one coding question.
-    const usable = snaps.some((sn: any) => !sn?.languages) ? langs : langs.filter((l) => snaps.some((sn: any) => isCode(sn) && sn.languages?.includes(l)));
+    const usable = langs.filter((l) => snaps.some((sn: QuestionSpec) => isCode(sn) && effectiveLangs(sn, langs).includes(l as Lang))) as Lang[];
     const runner = hasCode ? await runnerHealth(req.query.recheck === '1' || req.query.recheck === 'true') : { ok: true, detail: '' };
+    // Python, C and C++ Run/sample checks execute in the student's browser; Java and JavaScript need the server.
+    const serverLangs = usable.filter((l) => !BROWSER_LOCAL_LANGS.includes(l));
+    const serverMissing = runner.ok && runner.langs ? usable.filter((l) => runner.langs![l] === false) : [];
+    const runCheck = (() => {
+      if (!hasCode) return { key: 'runner', title: 'Code runner', detail: 'Not needed for this exam', status: 'skipped' };
+      if (!usable.length) return { key: 'runner', title: 'Code runner', detail: 'No language is set up for this exam yet. Tell your invigilator.', status: 'failed' };
+      const blocking = runner.ok ? serverMissing.filter((l) => serverLangs.includes(l)) : serverLangs;
+      const readyLangs = usable.filter((l) => !blocking.includes(l));
+      if (!readyLangs.length) return { key: 'runner', title: 'Code runner', detail: 'Code runner unavailable. Tell your invigilator.', status: 'failed' };
+      const names = (ls: Lang[]) => ls.map((l) => LANG_LABEL[l] ?? l).join(', ');
+      let detail = `${names(readyLangs)} ready`;
+      if (blocking.length) detail += ` · ${names(blocking)} unavailable, tell your invigilator`;
+      // Teachers previewing the exam also learn when the server cannot grade a browser-run language.
+      const gradeGaps = serverMissing.filter((l) => !blocking.includes(l));
+      if ((isPreview || req.user!.role === 'teacher') && (gradeGaps.length || !runner.ok)) {
+        detail += ` · Server can't grade ${names(gradeGaps.length ? gradeGaps : usable)} yet: ${runner.detail}`;
+        return { key: 'runner', title: 'Code runner', detail, status: 'warning' };
+      }
+      return { key: 'runner', title: 'Code runner', detail, status: blocking.length ? 'warning' : 'ready' };
+    })();
     const sebOk = !config.sebRequired || exam.is_practice || isPreview;
     res.json({
       exam: {
@@ -343,9 +366,7 @@ examRouter.get(
         },
         { key: 'display', title: 'Single display', detail: 'Enforced by Safe Exam Browser', status: 'ready' },
         { key: 'connection', title: 'Connection', detail: null, status: 'client' },
-        hasCode
-          ? { key: 'runner', title: 'Code runner', detail: runner.ok ? usable.map((l) => LANG_LABEL[l] ?? l).join(', ') + ' ready' : 'Code runner unavailable. Tell your invigilator.', status: runner.ok ? 'ready' : 'failed' }
-          : { key: 'runner', title: 'Code runner', detail: 'Not needed for this exam', status: 'skipped' },
+        runCheck,
         { key: 'webcam', title: 'Webcam', detail: 'Not required for this exam', status: 'skipped' },
       ],
       session: { status: session?.status ?? 'not_started', accommodationMinutes: acc?.extra_minutes ?? 0 },
@@ -813,6 +834,8 @@ examRouter.post(
     rateLimit(req.user!.id);
     const hlt = await runnerHealth();
     if (!hlt.ok) throw new HttpError(503, 'RUNNER_UNAVAILABLE', "Couldn't reach the code runner. Your code is safe on this device and the timer is still running.");
+    if (hlt.langs?.[b.language] === false)
+      throw new HttpError(503, 'RUNNER_UNAVAILABLE', `${LANG_LABEL[b.language] ?? b.language} can't run on the exam server right now. Tell your invigilator. Your code is saved.`);
     const langs = await examLangs(exam.id);
     const runId = await tx(async (c) => {
       // Save only the editable files that differ from the template (the edits), then run the full set.

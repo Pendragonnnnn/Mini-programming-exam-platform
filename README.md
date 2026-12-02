@@ -48,6 +48,8 @@ Open **http://localhost:5173**. The first time, you see **"Welcome to Aegis Exam
 
 **Windows:** the API's built-in local runner uses `bash`. Install **Git for Windows** (the runner finds `C:\Program Files\Git\bin\bash.exe` automatically), or run the project inside **WSL** or with **Docker** (below). Install the API runner's compilers and put them on its PATH if using `RUNNER=local`.
 
+The local runner also looks in the usual Windows install folders (MSYS2 `C:\msys64\ucrt64\bin` / `mingw64\bin`, `C:\MinGW\bin`, TDM-GCC, Strawberry, w64devkit, Scoop, Chocolatey, `JAVA_HOME\bin`), and it skips the Microsoft Store `python3` stub and finds the real Python 3 (`python` or `py -3`). If a compiler lives somewhere else, list its folder in `AEGIS_EXTRA_PATH` in `api/.env` (separate folders with `;`), then restart the API. When a compiler is missing, **Validate solutions** says which one (for example *The API server cannot find "gcc", which C needs*), and **Test as student** shows the code-runner check as "Partly ready" instead of blocking. Python, C and C++ still run in the student's browser; the server needs them for final grading and for validation.
+
 ### First steps after setup
 
 1. **Courses & students** → *New course* (code, title, term) → *Add class* (e.g. "Group A").
@@ -84,7 +86,7 @@ cd api && npm run typecheck
 cd web && npx tsc -b --noEmit && npx vite build
 ```
 
-The tests never touch your real `aegis` database. They use `TEST_DATABASE_URL` (default `postgres://aegis:aegis@127.0.0.1:5432/aegis_test`), and their test data lives only in `api/test/`.
+The tests never touch your real `aegis` database. They use `TEST_DATABASE_URL` (default `postgres://aegis:aegis@127.0.0.1:5432/aegis_test`), and their test data lives only in `api/test/`. With a hosted database, point `TEST_DATABASE_URL` at a separate database whose name contains `test` (for example `.../aegis_test?sslmode=verify-full&sslrootcert=certs/aiven-ca.pem`), never at your real one: the tests delete all data in it.
 
 ## Deploy with Docker
 
@@ -123,6 +125,41 @@ For a short demo, run the Docker Compose app on your own computer and expose onl
    ```
 
 Quick Tunnels are for testing, not production: they have no uptime guarantee, the URL is temporary, and anyone not blocked by the email restriction can reach the app. Use only test accounts and non-sensitive data. Stop the tunnel when the demo ends. The bundled Judge0 profile has not yet been tested against a live Judge0 server; verify it with a practice exam before the demonstration.
+
+### Public demo without Docker (dev servers + hosted database)
+
+If `DATABASE_URL` in `api/.env` already points to a hosted PostgreSQL (for example Aiven), you can share the development servers instead. Everything runs on your computer, so the link works only while your computer is on, online, and all three terminals below are running. Closing VS Code, sleeping the laptop, or losing internet takes the site offline. The data stays in the hosted database.
+
+Open **three terminals** in the project folder. Each command keeps running, so give each one its own terminal. Windows PowerShell 5.1 does not support `&&`, so type each line separately.
+
+Terminal 1, API (`http://localhost:4000`):
+
+```powershell
+cd api
+npm run dev
+```
+
+Terminal 2, website (`http://localhost:5173`):
+
+```powershell
+cd web
+npm run dev
+```
+
+Terminal 3, tunnel:
+
+```powershell
+& "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel --url http://localhost:5173
+```
+
+The tunnel prints a link like `https://some-random-words.trycloudflare.com`. **The link is different every time you start the tunnel**, so after each start:
+
+1. Copy the new link.
+2. In `api/.env`, set `APP_PUBLIC_URL=` to that link. Invite, password-reset and email links use it.
+3. Restart the API: press **Ctrl+C** in Terminal 1, then run `npm run dev` again.
+4. Send the new link to your testers.
+
+How it works: `cloudflared` opens an outgoing connection from your computer to Cloudflare, so you don't open any port on your router or firewall. Cloudflare gives that connection a public HTTPS address and forwards each visitor's request through it to `localhost:5173`, which passes `/api` calls on to the API. `web/vite.config.ts` allows `*.trycloudflare.com` hostnames for this. Anyone with the link can open the site, so share it only with testers and use test accounts. If Cloudflare answers `429`, wait a minute and start the tunnel again.
 
 ## Important notes
 

@@ -62,7 +62,7 @@ export function AuditLog() {
             <table className="tbl" style={{ minWidth: 820 }}>
               <thead>
                 <tr>
-                  <th>Time (UTC)</th>
+                  <th>Time</th>
                   <th>Who</th>
                   <th>Event</th>
                   <th>Target</th>
@@ -75,7 +75,7 @@ export function AuditLog() {
                   return (
                     <tr key={r.id}>
                       <td className="mono tnum" style={{ whiteSpace: 'nowrap', fontSize: 12.5 }}>
-                        {r.occurredAt.slice(0, 16).replace('T', ' ')}
+                        {new Date(r.occurredAt).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}
                       </td>
                       <td>
                         <div style={{ fontWeight: 600 }}>{r.who}</div>

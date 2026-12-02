@@ -4,7 +4,7 @@ import { one, pool, q, tx, type Db } from '../db';
 import type { FileMap, Lang, QuestionSpec } from './runner';
 import { audit, courseTeacherIds, notify } from './audit';
 import { autoScore, createRun } from './runs';
-import { isCode } from './questions';
+import { isCode, loadQuestionSpec, passSummary, validationHash } from './questions';
 import { scoreChoice } from './choice';
 
 /** Template starter files overlaid by the student's edits (read-only files always come from the template). */
@@ -182,13 +182,24 @@ async function maybeFinishValidation(jobId: string) {
   if (!job) return;
   const runs = await q(`SELECT language, status, tests_passed, tests_total FROM code_runs WHERE validation_job_id = $1`, [jobId]);
   if (runs.some((r: any) => r.status === 'queued' || r.status === 'running')) return;
-  if (job.is_draft) return;
   const allPassed = runs.length > 0 && runs.every((r: any) => r.status === 'completed' && r.tests_total > 0 && r.tests_passed === r.tests_total);
   const totalTests = runs[0]?.tests_total ?? 0;
   const summary = allPassed
-    ? `All ${runs.length} reference solution${runs.length === 1 ? '' : 's'} pass ${totalTests} / ${totalTests} tests`
+    ? passSummary(runs.length, totalTests)
     : `Reference solutions failed: ${runs.filter((r: any) => !(r.status === 'completed' && r.tests_passed === r.tests_total)).map((r: any) => r.language).join(', ')}`;
-  await q(`UPDATE questions SET last_validation = $2 WHERE id = $1 AND version = $3`, [job.question_id, JSON.stringify({ at: new Date().toISOString(), allPassed, summary }), job.version]);
+  const result = { at: new Date().toISOString(), allPassed, summary };
+  await q(`UPDATE validation_jobs SET result = $2 WHERE id = $1`, [jobId, JSON.stringify(result)]);
+  if (!job.content_hash) {
+    // Jobs from before content hashes: only a saved-version run counts.
+    if (!job.is_draft) await q(`UPDATE questions SET last_validation = $2 WHERE id = $1 AND version = $3`, [job.question_id, JSON.stringify(result), job.version]);
+    return;
+  }
+  // Record it on the question when the saved question is exactly what was validated (also for an unsaved
+  // draft the teacher has saved since). Otherwise the next save of that content picks it up from the job.
+  const cur = await loadQuestionSpec(job.question_id);
+  if (cur && validationHash(cur.spec) === job.content_hash) {
+    await q(`UPDATE questions SET last_validation = $2 WHERE id = $1`, [job.question_id, JSON.stringify({ ...result, hash: job.content_hash })]);
+  }
 }
 
 // ---------- AI assistant (D4) ----------

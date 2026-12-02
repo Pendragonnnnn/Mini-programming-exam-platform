@@ -13,6 +13,16 @@ export async function prepareTestDb() {
   const u = new URL(url);
   const name = u.pathname.slice(1);
   if (!/^[a-z0-9_]+$/i.test(name) || !/test/i.test(name)) throw new Error(`Refusing to run tests on "${name}": the test database name must contain "test".`);
+  // Already there? (Hosted Postgres such as Aiven has no "postgres" maintenance database to connect to.)
+  const probe = new pg.Client({ connectionString: url });
+  try {
+    await probe.connect();
+    await probe.end();
+    return;
+  } catch (e: any) {
+    await probe.end().catch(() => {});
+    if (e?.code !== '3D000') throw e; // 3D000 = database does not exist
+  }
   u.pathname = '/postgres';
   const c = new pg.Client({ connectionString: u.toString() });
   await c.connect();

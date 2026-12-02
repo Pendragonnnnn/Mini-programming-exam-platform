@@ -515,6 +515,36 @@ async function main() {
     const d = (await teacher.get(`/api/teacher/questions/${qid}`)).data;
     assert.equal(d.lastValidation?.allPassed, true);
   });
+  await step('validation survives a title-only save and resets when tests change', async () => {
+    let d = (await teacher.get(`/api/teacher/questions/${qid}`)).data;
+    assert.equal(d.lastValidation?.allPassed, true);
+    const r1 = await teacher.put(`/api/teacher/questions/${qid}`, { ...d, title: d.title + ' (renamed)' });
+    assert.equal(r1.status, 200, JSON.stringify(r1.data));
+    assert.equal(r1.data.lastValidation?.allPassed, true, 'a title change must keep the validation');
+    d = r1.data;
+    const tests = d.tests.map((t: any, i: number) => (i === 0 ? { ...t, expected: t.expected + ' ' } : t));
+    const r2 = await teacher.put(`/api/teacher/questions/${qid}`, { ...d, tests });
+    assert.equal(r2.data.lastValidation, null, 'changing a test must reset the validation');
+    // Restoring the validated content brings the earlier result back.
+    const r3 = await teacher.put(`/api/teacher/questions/${qid}`, { ...r2.data, tests: d.tests.map((t: any) => ({ ...t, id: r2.data.tests.find((x: any) => x.name === t.name)?.id })) });
+    assert.equal(r3.data.lastValidation?.allPassed, true, 'the same content as a passing run is validated');
+    qdoc = r3.data;
+  });
+  await step('unsaved-draft validation counts once that draft is saved', async () => {
+    const d = (await teacher.get(`/api/teacher/questions/${qid}`)).data;
+    const draft = { ...d, tests: d.tests.map((t: any, i: number) => (i === 0 ? { ...t, name: t.name, weight: t.weight } : t)), instructionsMd: d.instructionsMd + '\n\nEdited.' };
+    const v = await teacher.post(`/api/teacher/questions/${qid}/validate`, { draft });
+    assert.equal(v.status, 202, JSON.stringify(v.data));
+    for (let i = 0; i < 40; i++) {
+      if ((await teacher.get(`/api/teacher/validations/${v.data.jobId}`)).data.status === 'completed') break;
+      await sleep(500);
+    }
+    await sleep(300);
+    const saved = await teacher.put(`/api/teacher/questions/${qid}`, draft);
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    assert.equal(saved.data.lastValidation?.allPassed, true);
+    qdoc = saved.data;
+  });
   await step('duplicate + archive', async () => {
     const d = await teacher.post(`/api/teacher/questions/${qid}/duplicate`);
     assert.equal(d.status, 201, JSON.stringify(d.data));
@@ -536,6 +566,16 @@ async function main() {
     assert.equal(w.data.questions.length, 1);
     const ex = await teacher.get('/api/teacher/exams');
     assert.ok(!ex.data.items.some((x: any) => x.examId === p.data.examId), 'preview exam leaked into the exam list');
+  });
+
+  await step('draft exam and its lobby show the current bank question (no stale or empty snapshot)', async () => {
+    const p = await teacher.post(`/api/teacher/questions/${qid}/preview`);
+    const lobby = await teacher.get(`/api/student/exams/${p.data.examId}/lobby`);
+    assert.equal(lobby.status, 200, JSON.stringify(lobby.data));
+    const d = (await teacher.get(`/api/teacher/questions/${qid}`)).data;
+    assert.deepEqual([...lobby.data.exam.languages].sort(), [...d.languages].sort(), 'lobby languages must come from the question');
+    const runner = lobby.data.checks.find((c: any) => c.key === 'runner');
+    assert.notEqual(runner.status, 'failed', JSON.stringify(runner));
   });
 
   console.log('Exam wizard');
@@ -591,6 +631,9 @@ async function main() {
     await q(`UPDATE questions SET last_validation = NULL WHERE title = 'BankAccount Class'`);
     const pc = await teacher.get(`/api/teacher/exams/${fin.id}/publish-checks`);
     assert.equal(pc.data.canPublish, false);
+    const bad = pc.data.checks.find((c: any) => c.status === 'error' && /BankAccount Class/.test(c.message));
+    assert.ok(bad, `the failing check names the question: ${JSON.stringify(pc.data.checks)}`);
+    assert.match(bad.link, /^\/teacher\/questions\/[0-9a-f-]+\?back=/);
     const p = await teacher.post(`/api/teacher/exams/${fin.id}/publish`, {});
     assert.equal(p.status, 422);
     assert.equal(p.data.error.code, 'PUBLISH_CHECKS_FAILED');

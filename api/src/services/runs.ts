@@ -51,8 +51,10 @@ export async function createRun(i: CreateRunInput, db: Db = pool): Promise<strin
 
 /** Score for a question from passed weights (BACKEND_SPEC_PART1 §10.4). */
 export function autoScore(points: number, tests: { weight: number; passed: boolean }[]): number {
-  const total = tests.reduce((a, t) => a + t.weight, 0);
-  const passed = tests.filter((t) => t.passed).reduce((a, t) => a + t.weight, 0);
+  // All weights 0 (the editor's old default): count every test equally instead of scoring everyone 0.
+  const w = tests.every((t) => !t.weight) ? tests.map((t) => ({ ...t, weight: 1 })) : tests;
+  const total = w.reduce((a, t) => a + t.weight, 0);
+  const passed = w.filter((t) => t.passed).reduce((a, t) => a + t.weight, 0);
   if (total === 0) return 0;
   if (total === points) return passed;
   return Math.min(points, Math.round((points * passed) / total));

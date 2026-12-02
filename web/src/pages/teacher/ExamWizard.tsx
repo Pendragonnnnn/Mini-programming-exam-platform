@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../../api/client';
 import { Icon } from '../../components/Icon';
@@ -155,6 +155,7 @@ function DetailsStep({ exam, courses, locked }: { exam: any; courses: any[]; loc
         await api(`/teacher/exams/${id}/details`, { method: 'PATCH', body });
       }
       qc.invalidateQueries({ queryKey: ['exam', id] });
+      qc.invalidateQueries({ queryKey: ['publish-checks', id] });
       qc.invalidateQueries({ queryKey: ['teacher-dashboard'] });
       nav(`/teacher/exams/${id}/questions`);
     } catch (e) {
@@ -295,7 +296,13 @@ function DetailsStep({ exam, courses, locked }: { exam: any; courses: any[]; loc
                   <input id="stt" type="time" value={time} onChange={(e) => setTime(e.target.value)} disabled={locked} />
                 </div>
               </div>
-              <span className="hint" style={{ gridColumn: '1 / -1' }}>Students see the same moment in their own local timezone.</span>
+              {startsAt && !locked && startsAt.getTime() < Date.now() ? (
+                <span className="err-text" style={{ gridColumn: '1 / -1' }}>
+                  This start time has already passed. Pick a later date or time, or you won't be able to publish.
+                </span>
+              ) : (
+                <span className="hint" style={{ gridColumn: '1 / -1' }}>Students see the same moment in their own local timezone.</span>
+              )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <span className="label">Duration</span>
@@ -384,6 +391,17 @@ function QuestionsStep({ exam, locked }: { exam: any; locked: boolean }) {
   const [picked, setPicked] = useState<{ questionId: string; points: number; title: string; difficulty: string; languages: string[]; meta: string }[]>(
     exam.questions.items.map((x: any) => ({ questionId: x.questionId, points: x.points, title: x.title, difficulty: x.difficulty, languages: x.languages, meta: qMeta(x) })),
   );
+  // Questions edited in the bank after this step was opened: refresh their title, level, languages and
+  // test count from the latest exam data, but keep the teacher's unsaved order, points and removals.
+  useEffect(() => {
+    const fresh = new Map<string, any>(exam.questions.items.map((x: any) => [x.questionId, x]));
+    setPicked((prev) =>
+      prev.map((p) => {
+        const x = fresh.get(p.questionId);
+        return x ? { ...p, title: x.title, difficulty: x.difficulty, languages: x.languages, meta: qMeta(x) } : p;
+      }),
+    );
+  }, [exam.questions.items]);
   const [order, setOrder] = useState(exam.questions.questionOrder);
   const [poolSize, setPoolSize] = useState<number>(exam.questions.poolSize ?? Math.max(1, exam.questions.items.length - 1));
   const [query, setQuery] = useState('');
@@ -417,6 +435,7 @@ function QuestionsStep({ exam, locked }: { exam: any; locked: boolean }) {
     try {
       await api(`/teacher/exams/${exam.id}/questions`, { method: 'PUT', body: { items: picked.map((p) => ({ questionId: p.questionId, points: Number(p.points) || 0 })), questionOrder: order, poolSize: order === 'pool' ? poolSize : null } });
       qc.invalidateQueries({ queryKey: ['exam', exam.id] });
+      qc.invalidateQueries({ queryKey: ['publish-checks', exam.id] });
       if (next) nav(`/teacher/exams/${exam.id}/settings`);
       else toast.ok('Questions saved.');
     } catch (e) {
@@ -827,7 +846,8 @@ function ReviewStep({ exam }: { exam: any }) {
   const [notifyNow, setNotifyNow] = useState(exam.notify.now);
   const [reminder, setReminder] = useState(exam.notify.reminder1h);
   const [busy, setBusy] = useState(false);
-  const checks = useQuery({ queryKey: ['publish-checks', exam.id], queryFn: () => api(`/teacher/exams/${exam.id}/publish-checks`), enabled: exam.status === 'draft' });
+  // Always re-check on open (a start time can pass and questions can change while this page is cached).
+  const checks = useQuery({ queryKey: ['publish-checks', exam.id], queryFn: () => api(`/teacher/exams/${exam.id}/publish-checks`), enabled: exam.status === 'draft', refetchOnMount: 'always', refetchInterval: 30_000, refetchOnWindowFocus: true });
   const d = exam.details;
   const s = exam.settings;
   const startsAt = d.startsAt ? new Date(d.startsAt) : null;
@@ -906,7 +926,17 @@ function ReviewStep({ exam }: { exam: any }) {
                     <span style={{ color: c.status === 'ok' ? 'var(--ok)' : c.status === 'warn' ? 'var(--warn)' : 'var(--bad)', marginTop: 1 }}>
                       <Icon name={c.status === 'ok' ? 'check' : 'alert'} size={17} />
                     </span>
-                    <span style={{ fontSize: 13.5 }}>{c.message}</span>
+                    <span style={{ fontSize: 13.5 }}>
+                      {c.message}
+                      {c.link && c.status !== 'ok' && (
+                        <>
+                          {' '}
+                          <Link to={c.link} style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                            Fix it
+                          </Link>
+                        </>
+                      )}
+                    </span>
                   </li>
                 ))}
               </ul>

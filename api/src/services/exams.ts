@@ -1,3 +1,4 @@
+import { initials } from '../auth';
 import { one, pool, q, type Db } from '../db';
 import type { Lang, QuestionSpec } from './runner';
 import { isCode, loadQuestionSpec, QUESTION_TYPE_LABEL } from './questions';
@@ -59,6 +60,28 @@ export async function refreshSnapshots(examId: string, db: Db, freeze = false) {
   }
 }
 
+/**
+ * Question specs for an exam as students/teachers should see them *now*. Frozen rows use their snapshot;
+ * draft rows (snapshotted_at IS NULL) read the current bank version, because their stored snapshot can be
+ * stale or still the '{}' placeholder written when the question was added.
+ */
+export async function liveExamQuestions(examId: string, db: Db = pool): Promise<any[]> {
+  const eqs = await q(`SELECT * FROM exam_questions WHERE exam_id = $1 ORDER BY position`, [examId], db);
+  return Promise.all(
+    eqs.map(async (eq: any) => {
+      if (eq.snapshotted_at || !eq.source_question_id) return { ...eq, snapshot: normSpec(eq.snapshot) };
+      const loaded = await loadQuestionSpec(eq.source_question_id, db);
+      return { ...eq, snapshot: normSpec(loaded ? loaded.spec : eq.snapshot) };
+    }),
+  );
+}
+
+/** Make a possibly-empty snapshot safe to read (`{}` placeholders have no tests/languages/files). */
+export function normSpec(s: any): QuestionSpec {
+  const v = s && typeof s === 'object' ? s : {};
+  return { ...v, title: v.title ?? 'Untitled question', languages: Array.isArray(v.languages) ? v.languages : [], files: v.files ?? {}, setup: v.setup ?? {}, tests: Array.isArray(v.tests) ? v.tests : [] } as QuestionSpec;
+}
+
 export async function examLangs(examId: string, db: Db = pool): Promise<string[]> {
   return (await q<{ language: string }>(`SELECT language FROM exam_languages WHERE exam_id = $1 ORDER BY language`, [examId], db)).map((r) => r.language);
 }
@@ -72,14 +95,13 @@ export async function examDto(examId: string, db: Db = pool) {
     [classIds],
     db,
   );
-  const eqs = await q(`SELECT * FROM exam_questions WHERE exam_id = $1 ORDER BY position`, [examId], db);
+  const eqs = e.status === 'draft' ? await liveExamQuestions(examId, db) : await q(`SELECT * FROM exam_questions WHERE exam_id = $1 ORDER BY position`, [examId], db);
   const acc = await q(
     `SELECT a.*, u.student_id AS student_number, u.full_name FROM exam_accommodations a JOIN users u ON u.id = a.student_id WHERE a.exam_id = $1 ORDER BY u.full_name`,
     [examId],
     db,
   );
   const langs = await examLangs(examId, db);
-  const { initials } = await import('../auth');
   return {
     id: e.id,
     status: e.status,
@@ -99,7 +121,7 @@ export async function examDto(examId: string, db: Db = pool) {
     },
     questions: {
       items: eqs.map((x: any) => {
-        const s = x.snapshot as QuestionSpec;
+        const s = normSpec(x.snapshot);
         return {
           examQuestionId: x.id,
           questionId: x.source_question_id,
@@ -141,30 +163,42 @@ export async function examDto(examId: string, db: Db = pool) {
 
 export async function publishChecks(examId: string, db: Db = pool) {
   const e = await one(`SELECT * FROM exams WHERE id = $1`, [examId], db);
-  const checks: { key: string; status: 'ok' | 'warn' | 'error'; message: string }[] = [];
+  const checks: { key: string; status: 'ok' | 'warn' | 'error'; message: string; link?: string }[] = [];
   const eqs = await q(`SELECT * FROM exam_questions WHERE exam_id = $1 ORDER BY position`, [examId], db);
   const langs = await examLangs(examId, db);
   const classes = await one<{ n: number }>(`SELECT count(*)::int AS n FROM exam_classes WHERE exam_id = $1`, [examId], db);
 
-  if (!e.starts_at || !e.duration_minutes) checks.push({ key: 'schedule', status: 'error', message: 'Set a start date, start time and duration.' });
-  else if (new Date(e.starts_at).getTime() < Date.now()) checks.push({ key: 'schedule', status: 'error', message: 'The start time is in the past.' });
-  if (!classes!.n) checks.push({ key: 'classes', status: 'error', message: 'Choose at least one class.' });
+  const detailsLink = `/teacher/exams/${examId}/details`;
+  if (!e.starts_at || !e.duration_minutes) checks.push({ key: 'schedule', status: 'error', message: 'Set a start date, start time and duration.', link: detailsLink });
+  else if (new Date(e.starts_at).getTime() < Date.now() && !e.is_practice)
+    checks.push({ key: 'schedule', status: 'error', message: 'The start time has already passed. Pick a new start date and time in Details & schedule.', link: detailsLink });
+  else checks.push({ key: 'schedule', status: 'ok', message: 'Start time is in the future' });
+  if (!classes!.n) checks.push({ key: 'classes', status: 'error', message: 'Choose at least one class.', link: detailsLink });
   const anyCode = eqs.some((x: any) => isCode(x.snapshot as QuestionSpec));
   if (anyCode && !langs.length) checks.push({ key: 'languages', status: 'error', message: 'Allow at least one programming language.' });
   if (!eqs.length) checks.push({ key: 'questions', status: 'error', message: 'Add at least one question.' });
 
   let missingStarter = false;
   let totalTests = 0;
-  let validated = true;
+  const unvalidated: { key: string; status: 'error'; message: string; link?: string }[] = [];
   for (const eq of eqs) {
-    const s = eq.snapshot as QuestionSpec;
+    const s = normSpec(eq.snapshot);
     if (eq.source_question_id) {
       const qrow = await one(`SELECT last_validation FROM questions WHERE id = $1`, [eq.source_question_id], db);
-      if (!qrow?.last_validation?.allPassed) validated = false;
+      const v = qrow?.last_validation;
+      if (!v?.allPassed) {
+        const why = !v ? 'reference solutions have not been validated since the last change' : v.summary || 'reference solutions fail some tests';
+        unvalidated.push({
+          key: `validated_${eq.position}`,
+          status: 'error',
+          message: isCode(s) ? `Q${eq.position} "${s.title}": ${why}. Open it and choose Validate solutions.` : `Q${eq.position} "${s.title}" needs an answer key.`,
+          link: `/teacher/questions/${eq.source_question_id}?back=${examId}`,
+        });
+      }
     }
     if (!isCode(s)) continue;
     totalTests += s.tests.length;
-    if (!s.tests.length) checks.push({ key: `tests_${eq.position}`, status: 'error', message: `Q${eq.position} has no test cases.` });
+    if (!s.tests.length) checks.push({ key: `tests_${eq.position}`, status: 'error', message: `Q${eq.position} has no test cases.`, link: eq.source_question_id ? `/teacher/questions/${eq.source_question_id}?back=${examId}` : undefined });
     const allowed = s.languages.filter((l) => langs.includes(l));
     if (!allowed.length) checks.push({ key: `langs_${eq.position}`, status: 'error', message: `Q${eq.position} doesn't support any of the allowed languages.` });
     for (const l of allowed) {
@@ -177,11 +211,8 @@ export async function publishChecks(examId: string, db: Db = pool) {
   }
   if (anyCode && !missingStarter) checks.unshift({ key: 'starter_code', status: 'ok', message: 'Every coding question has starter code for each allowed language' });
   if (eqs.length) {
-    checks.push(
-      validated
-        ? { key: 'reference_solutions', status: 'ok', message: anyCode ? `Answer keys set · reference solutions pass ${totalTests} / ${totalTests} tests` : 'Every question has an answer key' }
-        : { key: 'reference_solutions', status: 'error', message: 'Every coding question needs validated reference solutions, and every other question an answer key. Open the question editor to fix it.' },
-    );
+    if (!unvalidated.length) checks.push({ key: 'reference_solutions', status: 'ok', message: anyCode ? `Reference solutions pass all their tests (${totalTests} test${totalTests === 1 ? '' : 's'})` : 'Every question has an answer key' });
+    else checks.push(...unvalidated);
   }
   const total = eqs.reduce((a: number, x: any) => a + x.points, 0);
   if (eqs.length) checks.push({ key: 'points_total', status: total > 0 ? 'ok' : 'error', message: total > 0 ? `Exam is worth ${total} points` : 'The exam is worth 0 points.' });

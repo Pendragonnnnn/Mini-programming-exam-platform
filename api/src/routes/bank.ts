@@ -5,7 +5,7 @@ import { one, q, tx } from '../db';
 import { conflict, h, invalid, notFound } from '../errors';
 import { audit } from '../services/audit';
 import { referenceFiles } from '../services/grading';
-import { emptyChoice, langSchema, loadQuestionSpec, parseImport, QUESTION_TYPE_LABEL, questionDto, saveQuestionSchema, validateQuestionSemantics, weightsWarning, writeQuestion } from '../services/questions';
+import { emptyChoice, langSchema, loadQuestionSpec, parseImport, QUESTION_TYPE_LABEL, questionDto, saveQuestionSchema, validateQuestionSemantics, passSummary, validationHash, weightsWarning, writeQuestion } from '../services/questions';
 import { ENABLED_LANGS, LANGS } from '../services/languages';
 import type { Lang, QuestionSpec } from '../services/runner';
 import { createRun, kick } from '../services/runs';
@@ -272,7 +272,7 @@ bankRouter.post(
     const langs = spec.languages.filter((l) => (spec.files[l]?.reference?.length ?? 0) > 0);
     if (!langs.length) throw invalid('Add a reference solution for at least one language.', { reference: 'Add a reference solution.' });
     const job = await tx(async (c) => {
-      const j = await one(`INSERT INTO validation_jobs(question_id, requested_by, version, is_draft) VALUES ($1,$2,$3,$4) RETURNING id`, [row.id, req.user!.id, row.version, isDraft], c);
+      const j = await one(`INSERT INTO validation_jobs(question_id, requested_by, version, is_draft, content_hash) VALUES ($1,$2,$3,$4,$5) RETURNING id`, [row.id, req.user!.id, row.version, isDraft, validationHash(spec)], c);
       for (const l of langs) {
         await createRun({ kind: 'reference_validation', requestedBy: req.user!.id, language: l as Lang, files: referenceFiles(spec, l as Lang), spec, questionId: row.id, validationJobId: j.id, priority: 2 }, c);
       }
@@ -311,7 +311,7 @@ bankRouter.get(
       summary: running
         ? 'Running reference solutions…'
         : allPassed
-          ? `All ${byLanguage.length} reference solution${byLanguage.length === 1 ? '' : 's'} pass ${total} / ${total} tests`
+          ? passSummary(byLanguage.length, total)
           : `Some reference solutions fail: ${byLanguage.filter((b) => !(b.status === 'completed' && b.passed === b.total)).map((b) => `${b.language} ${b.passed}/${b.total}`).join(', ')}`,
       byLanguage,
     });

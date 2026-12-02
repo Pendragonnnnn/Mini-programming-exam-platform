@@ -74,5 +74,12 @@ export interface ExecResult {
 export interface Driver {
   name: string;
   exec(job: ExecJob): Promise<ExecResult>;
-  health(): Promise<{ ok: boolean; detail: string }>;
+  /** `langs` (when known) says which languages this runner can compile and run right now. */
+  health(): Promise<RunnerHealth>;
+}
+
+export interface RunnerHealth {
+  ok: boolean;
+  detail: string;
+  langs?: Partial<Record<Lang, boolean>>;
 }

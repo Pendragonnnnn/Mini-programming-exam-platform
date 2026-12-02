@@ -9,7 +9,8 @@ export interface Diagnostic {
   source: 'javac' | 'python' | 'gcc' | 'node' | 'runtime';
 }
 
-const cleanPath = (p: string) => p.replace(/^\.\//, '').replace(/^\/box\//, '').replace(/^.*?\/aegis-run-[^/]+\//, '');
+// Windows (RUNNER=local) compilers print `.\Main.java` or `C:\...\aegis-run-x\Main.java`: normalise to `/` first.
+const cleanPath = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/box\//, '').replace(/^.*?\/aegis-run-[^/]+\//, '');
 
 export function parseJavac(out: string): Diagnostic[] {
   const lines = out.replace(/\r\n/g, '\n').split('\n');

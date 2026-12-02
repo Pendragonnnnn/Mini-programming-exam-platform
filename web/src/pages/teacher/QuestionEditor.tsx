@@ -134,6 +134,11 @@ export function QuestionEditor() {
           qc.setQueryData(['question', questionId], dto);
           qc.invalidateQueries({ queryKey: ['bank-list'] });
           qc.invalidateQueries({ queryKey: ['bank'] });
+          // Draft exams show the live question, so their question lists, publish checks and previews change too.
+          qc.invalidateQueries({ queryKey: ['exam'] });
+          qc.invalidateQueries({ queryKey: ['publish-checks'] });
+          qc.invalidateQueries({ queryKey: ['lobby'] });
+          qc.invalidateQueries({ queryKey: ['teacher-dashboard'] });
         }}
         onReload={async () => {
           const r = await query.refetch();
@@ -150,6 +155,7 @@ export function QuestionEditor() {
 
 function Editor({ dto, draft, setDraft, dirty, back, onSaved, onReload }: { dto: any; draft: Draft; setDraft: (fn: (d: Draft) => Draft) => void; dirty: boolean; back: string | null; onSaved: (dto: any) => void; onReload: () => Promise<void> }) {
   const nav = useNavigate();
+  const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [conflictMsg, setConflictMsg] = useState<string | null>(null);
@@ -225,6 +231,11 @@ function Editor({ dto, draft, setDraft, dirty, back, onSaved, onReload }: { dto:
         setValidation(v);
         if (v.status === 'completed') {
           setJobId(null);
+          // The saved validation status feeds the bank list and every draft exam's publish checks.
+          qc.invalidateQueries({ queryKey: ['question', dto.id] });
+          qc.invalidateQueries({ queryKey: ['bank-list'] });
+          qc.invalidateQueries({ queryKey: ['bank'] });
+          qc.invalidateQueries({ queryKey: ['publish-checks'] });
           if (v.allPassed) toast.ok(v.summary);
           else toast.warn(v.summary);
         }
@@ -232,7 +243,7 @@ function Editor({ dto, draft, setDraft, dirty, back, onSaved, onReload }: { dto:
         setJobId(null);
         toast.error(e);
       }
-    }, [jobId]),
+    }, [jobId, qc, dto.id]),
     jobId ? 1500 : null,
   );
 
@@ -313,6 +324,12 @@ function Editor({ dto, draft, setDraft, dirty, back, onSaved, onReload }: { dto:
         </div>
       </div>
 
+      {(dto.frozenInExams ?? []).length > 0 && (
+        <Banner tone="info">
+          {(dto.frozenInExams as any[]).map((e) => `${e.title} (${e.status === 'live' ? 'live now' : 'scheduled'})`).join(', ')} {dto.frozenInExams.length === 1 ? 'uses' : 'use'} the copy of this question saved when it was published, so changes here won't reach {dto.frozenInExams.length === 1 ? 'it' : 'them'}.
+          {dto.frozenInExams.some((e: any) => e.status === 'scheduled') ? ' To update a scheduled exam, unpublish it, then publish it again.' : ''}
+        </Banner>
+      )}
       {conflictMsg && (
         <Banner tone="bad" action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => { setConflictMsg(null); onReload(); }}>Reload latest</button>}>
           {conflictMsg} Your unsaved changes will be lost if you reload.
@@ -464,7 +481,7 @@ function Editor({ dto, draft, setDraft, dirty, back, onSaved, onReload }: { dto:
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => set('tests', [...draft.tests, { name: `test${draft.tests.length + 1}`, kind: onlyStdio ? 'stdio' : draft.tests[draft.tests.length - 1]?.kind ?? 'stdio', input: '', expected: '', matchType: 'exact', floatTolerance: 0.01, weight: 0, hidden: false, sortOrder: draft.tests.length }])}
+                  onClick={() => set('tests', [...draft.tests, { name: `test${draft.tests.length + 1}`, kind: onlyStdio ? 'stdio' : draft.tests[draft.tests.length - 1]?.kind ?? 'stdio', input: '', expected: '', matchType: 'exact', floatTolerance: 0.01, weight: Math.max(0, (Number(draft.points) || 0) - weightSum), hidden: false, sortOrder: draft.tests.length }])}
                 >
                   <Icon name="plus" size={15} />
                   Add test

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../../api/client';
 import { Icon } from '../../components/Icon';
@@ -33,12 +33,26 @@ export function Lobby() {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [, setTick] = useState(0);
-  const { data, isLoading, error, refetch, isFetching } = useQuery({
-    queryKey: ['lobby', examId, recheck],
-    queryFn: () => api(`/student/exams/${examId}/lobby`, { query: { recheck: recheck > 0 ? 1 : undefined } }),
+  // "Check again" forces a fresh server-side runner check once; background polling reuses the cached result
+  // and must not flash every check back to "Checking…" (that also disabled Start every 5 s).
+  const forceRecheck = useRef(false);
+  const [manualCheck, setManualCheck] = useState(false);
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['lobby', examId],
+    queryFn: () => {
+      const force = forceRecheck.current;
+      forceRecheck.current = false;
+      return api(`/student/exams/${examId}/lobby`, { query: { recheck: force ? 1 : undefined } });
+    },
     refetchInterval: 5_000,
     refetchOnWindowFocus: true,
   });
+  const checkAgain = () => {
+    forceRecheck.current = true;
+    setManualCheck(true);
+    setRecheck((n) => n + 1);
+    refetch().finally(() => setManualCheck(false));
+  };
   useInterval(useCallback(() => setTick((t) => t + 1), []), 1000);
   useEffect(() => {
     setLatency('checking');
@@ -70,7 +84,7 @@ export function Lobby() {
     if (latency === null) return { ...c, detail: 'No connection to the server', status: 'failed' };
     return { ...c, detail: `${latency} ms latency · ${latency < 300 ? 'stable' : 'slow'}`, status: 'ready' };
   });
-  const checking = isFetching || latency === 'checking';
+  const checking = manualCheck || latency === 'checking';
   const failed = checks.some((c) => c.status === 'failed');
   const status = data.session.status;
   const inProgress = status === 'in_progress';
@@ -189,7 +203,7 @@ export function Lobby() {
           <section className="card" style={{ padding: '20px 22px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
               <h2 className="h2">Device check</h2>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRecheck((n) => n + 1)}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={checkAgain}>
                 <Icon name="refresh" size={14} />
                 Check again
               </button>
@@ -201,8 +215,8 @@ export function Lobby() {
                     <div style={{ fontWeight: 600 }}>{c.title}</div>
                     <div className="hint">{checking && c.key !== 'webcam' ? 'Checking…' : c.detail}</div>
                   </div>
-                  <span className={checking && c.key !== 'webcam' ? 'badge b-blue' : c.status === 'ready' ? 'badge b-green' : c.status === 'failed' ? 'badge b-red' : 'badge b-gray'}>
-                    {checking && c.key !== 'webcam' ? 'Checking' : c.status === 'ready' ? 'Ready' : c.status === 'failed' ? 'Problem' : 'Skipped'}
+                  <span className={checking && c.key !== 'webcam' ? 'badge b-blue' : c.status === 'ready' ? 'badge b-green' : c.status === 'failed' ? 'badge b-red' : c.status === 'warning' ? 'badge b-amber' : 'badge b-gray'}>
+                    {checking && c.key !== 'webcam' ? 'Checking' : c.status === 'ready' ? 'Ready' : c.status === 'failed' ? 'Problem' : c.status === 'warning' ? 'Partly ready' : 'Skipped'}
                   </span>
                 </li>
               ))}

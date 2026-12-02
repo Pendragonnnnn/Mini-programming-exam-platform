@@ -226,8 +226,8 @@ export function StudentShell({ children, maxWidth = 1240 }: { children: ReactNod
   return (
     <div className="app" style={{ width: '100%', minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       <header style={{ position: 'sticky', top: 0, zIndex: 20, background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
-        <div style={{ maxWidth, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, minHeight: 64, padding: '10px 32px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
+        <div className="st-head" style={{ maxWidth, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, minHeight: 64, padding: '10px 32px' }}>
+          <div className="st-head-left" style={{ display: 'flex', alignItems: 'center', gap: 24, minWidth: 0 }}>
             <Logo to="/student" />
             <nav aria-label="Main" style={{ display: 'flex', gap: 4 }}>
               <NavLink to="/student" end className={({ isActive }) => `nav-a ${isActive ? 'nav-on' : ''}`}>
@@ -253,7 +253,7 @@ export function StudentShell({ children, maxWidth = 1240 }: { children: ReactNod
           </div>
         </div>
       </header>
-      <main style={{ width: '100%', maxWidth, margin: '0 auto', padding: 32, display: 'flex', flexDirection: 'column', gap: 24, flex: 1 }}>{children}</main>
+      <main className="st-main" style={{ width: '100%', maxWidth, margin: '0 auto', padding: 32, display: 'flex', flexDirection: 'column', gap: 24, flex: 1 }}>{children}</main>
       <footer style={{ background: 'var(--surface)', borderTop: '1px solid var(--border)' }}>
         <div style={{ maxWidth, margin: '0 auto', padding: '20px 32px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12, fontSize: 13, color: 'var(--muted)' }}>
           <span>

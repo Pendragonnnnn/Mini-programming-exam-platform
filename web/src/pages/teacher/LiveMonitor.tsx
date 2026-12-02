@@ -238,7 +238,7 @@ export function LiveMonitor() {
             {data.flagLog.map((f: any, i: number) => (
               <li key={i} style={{ display: 'flex', gap: 10, padding: '10px 0', borderBottom: '1px solid var(--border)', fontSize: 13.5 }}>
                 <span className="mono tnum hint" style={{ whiteSpace: 'nowrap' }}>
-                  {new Date(f.at).toISOString().slice(11, 19)}
+                  {new Date(f.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}
                 </span>
                 <span>
                   <b>{f.studentName}</b> {f.text}
@@ -247,7 +247,7 @@ export function LiveMonitor() {
             ))}
           </ul>
           <p className="hint" style={{ marginTop: 12 }}>
-            Times in UTC. A student is flagged after 2 tab switches and auto-submitted after 5.
+            Times in your local time. A student is flagged after 2 tab switches and auto-submitted after 5.
           </p>
         </aside>
       </div>

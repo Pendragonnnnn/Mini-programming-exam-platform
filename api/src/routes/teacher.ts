@@ -7,7 +7,7 @@ import { conflict, forbidden, h, invalid, notFound } from '../errors';
 import { audit, notify } from '../services/audit';
 import { sendMailLater } from '../services/mailer';
 import { examDto, publishChecks, recomputeDeadlines, refreshSnapshots, windowClosesAt } from '../services/exams';
-import { submitSession } from '../services/grading';
+import { fullFiles, submitSession } from '../services/grading';
 import { kick } from '../services/runs';
 import { ENABLED_LANGS } from '../services/languages';
 import { isCode, langSchema } from '../services/questions';
@@ -312,10 +312,13 @@ teacherRouter.put(
     const b = z
       .object({
         items: z.array(z.object({ questionId: z.string().uuid(), points: z.number().int().min(0).max(1000) })).max(200),
-        questionOrder: z.enum(['fixed', 'shuffle', 'pool']),
+        // Optional: keep the exam's current order setting when a client only sends the question list.
+        questionOrder: z.enum(['fixed', 'shuffle', 'pool']).optional(),
         poolSize: z.number().int().min(1).nullable().optional(),
       })
       .parse(req.body);
+    b.questionOrder ??= e.question_order ?? 'fixed';
+    if (b.poolSize === undefined && b.questionOrder === 'pool') b.poolSize = e.pool_size;
     if (new Set(b.items.map((i) => i.questionId)).size !== b.items.length) throw invalid('A question is listed twice.', { items: 'A question is listed twice.' });
     if (b.questionOrder === 'pool' && (!b.poolSize || b.poolSize >= b.items.length)) throw invalid('Pool size must be smaller than the number of questions.', { poolSize: 'Pool size must be smaller than the number of questions.' });
     const courseIds = await teacherCourseIds(me(req).id);
@@ -334,7 +337,8 @@ teacherRouter.put(
         }
       }
       await q(`UPDATE exams SET question_order = $2, pool_size = $3, updated_at = now() WHERE id = $1`, [e.id, b.questionOrder, b.questionOrder === 'pool' ? b.poolSize : null], c);
-      await refreshSnapshots(e.id, c);
+      // A question added to an already-published exam is frozen right away, like the others.
+      await refreshSnapshots(e.id, c, e.status !== 'draft');
     });
     res.json((await examDto(e.id))!.questions);
   }),
@@ -717,7 +721,6 @@ teacherRouter.get(
     const s = await one(`SELECT s.*, u.full_name, u.student_id AS student_number FROM exam_sessions s JOIN users u ON u.id = s.student_id WHERE s.id = $1 AND s.exam_id = $2`, [req.params.sessionId, e.id]);
     if (!s) throw notFound('NOT_FOUND', 'Session not found.');
     const rows = await q(`SELECT a.*, eq.position, eq.snapshot FROM session_answers a JOIN exam_questions eq ON eq.id = a.exam_question_id WHERE a.session_id = $1 ORDER BY eq.position`, [s.id]);
-    const { fullFiles } = await import('../services/grading');
     res.json({
       student: { id: s.student_id, studentNumber: s.student_number, fullName: s.full_name },
       currentQuestionPosition: s.current_question_position,

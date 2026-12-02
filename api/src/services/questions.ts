@@ -32,7 +32,34 @@ export function normChoice(c: any): ChoiceSpec {
   };
 }
 
+/** "The reference solution passes 3 / 3 tests" / "All 2 reference solutions pass 1 / 1 test". */
+export function passSummary(solutions: number, tests: number): string {
+  const t = `${tests} / ${tests} test${tests === 1 ? '' : 's'}`;
+  return solutions === 1 ? `The reference solution passes ${t}` : `All ${solutions} reference solutions pass ${t}`;
+}
+
 export const isCode = (spec: { type?: QuestionType }) => (spec.type ?? 'code') === 'code';
+
+/**
+ * Fingerprint of everything a reference-solution validation depends on (files, tests, setup, limits).
+ * Title, points, topic and instructions are left out, so editing them keeps the validation result.
+ */
+export function validationHash(spec: QuestionSpec): string {
+  const byPath = (a: { path: string }, b: { path: string }) => a.path.localeCompare(b.path);
+  const langs = [...spec.languages].sort();
+  const body = {
+    langs,
+    files: langs.map((l) => ({
+      l,
+      starter: [...(spec.files[l]?.starter ?? [])].sort(byPath).map((f) => [f.path, f.content, !!f.isEntrypoint]),
+      reference: [...(spec.files[l]?.reference ?? [])].sort(byPath).map((f) => [f.path, f.content]),
+      setup: spec.setup?.[l] ? [spec.setup[l]!.code, spec.setup[l]!.target ?? ''] : null,
+    })),
+    tests: spec.tests.map((t) => [t.kind, t.input, t.expected, t.matchType, Number(t.floatTolerance) || 0, Number(t.weight) || 0]),
+    limits: [spec.limits.timeLimitMs, spec.limits.memoryLimitMb],
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
+}
 
 const pathSchema = z
   .string()
@@ -198,6 +225,13 @@ export async function questionDto(id: string, meId: string, db: Db = pool) {
   const { spec, row } = loaded;
   const course = await one(`SELECT id, code FROM courses WHERE id = $1`, [row.course_id], db);
   const used = await one<{ n: number }>(`SELECT count(DISTINCT eq.exam_id)::int AS n FROM exam_questions eq JOIN exams e ON e.id = eq.exam_id WHERE eq.source_question_id = $1 AND e.preview_question_id IS NULL`, [id], db);
+  // Published exams keep a frozen copy; tell the teacher that edits here won't reach them.
+  const frozen = await q(
+    `SELECT DISTINCT e.id, e.title, e.status FROM exam_questions eq JOIN exams e ON e.id = eq.exam_id
+     WHERE eq.source_question_id = $1 AND eq.snapshotted_at IS NOT NULL AND e.status IN ('scheduled','live') AND e.preview_question_id IS NULL`,
+    [id],
+    db,
+  );
   const editor = row.last_edited_by ? await one(`SELECT id, full_name FROM users WHERE id = $1`, [row.last_edited_by], db) : null;
   const files: Record<string, any> = {};
   for (const lang of new Set([...spec.languages, ...(Object.keys(spec.files) as Lang[])])) {
@@ -225,6 +259,7 @@ export async function questionDto(id: string, meId: string, db: Db = pool) {
     tests: spec.tests,
     archived: !!row.archived_at,
     usedInExams: used!.n,
+    frozenInExams: frozen.map((e: any) => ({ id: e.id, title: e.title, status: e.status })),
     lastEditedBy: editor ? { id: editor.id, name: editor.full_name, isMe: editor.id === meId } : null,
     updatedAt: row.updated_at,
     lastValidation: row.last_validation,
@@ -239,6 +274,7 @@ export async function writeQuestion(id: string, b: SaveQuestion, userId: string,
     if (b.type === 'code' && f.setup && f.setup.trim()) setup[lang] = { code: f.setup, target: f.setupTarget ?? '' };
   }
   const code = b.type === 'code';
+  const prevValidation = (await one(`SELECT last_validation FROM questions WHERE id = $1`, [id], db))?.last_validation ?? null;
   let choice = emptyChoice();
   if (!code && b.choice) {
     choice = {
@@ -279,6 +315,17 @@ export async function writeQuestion(id: string, b: SaveQuestion, userId: string,
       if (upd) continue;
     }
     await q(`INSERT INTO test_cases(question_id, name, kind, input, expected, match_type, float_tolerance, weight, is_hidden, sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [id, ...vals], db);
+  }
+  if (code) {
+    // Keep a validation result whose checked content is unchanged (or that was run on this exact unsaved draft).
+    const loaded = await loadQuestionSpec(id, db);
+    const hash = loaded ? validationHash(loaded.spec) : null;
+    let keep: any = prevValidation?.hash && prevValidation.hash === hash ? prevValidation : null;
+    if (!keep && hash) {
+      const job = await one(`SELECT result FROM validation_jobs WHERE question_id = $1 AND content_hash = $2 AND result IS NOT NULL ORDER BY created_at DESC LIMIT 1`, [id, hash], db);
+      if (job) keep = { ...job.result, hash };
+    }
+    if (keep) await q(`UPDATE questions SET last_validation = $2 WHERE id = $1`, [id, JSON.stringify(keep)], db);
   }
 }
 

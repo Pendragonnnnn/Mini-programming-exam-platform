@@ -62,7 +62,7 @@ export function StudentDashboard() {
             <div>
               <div style={{ fontWeight: 700, fontSize: 16 }}>{next.title}</div>
               <div className="hint" style={{ marginTop: 4 }}>
-                {next.course} · {next.questionCount} questions · {next.languages.length ? langList(next.languages) : 'No coding'}
+                {next.course} · {next.questionCount} question{next.questionCount === 1 ? "" : "s"} · {next.languages.length ? langList(next.languages) : 'No coding'}
               </div>
             </div>
           </div>
@@ -134,7 +134,7 @@ export function StudentDashboard() {
                     <div role="cell" style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 600, lineHeight: 1.4 }}>{r.title}</div>
                       <div className="hint" style={{ marginTop: 2 }}>
-                        {r.course} · {r.questionCount} questions
+                        {r.course} · {r.questionCount} question{r.questionCount === 1 ? "" : "s"}
                       </div>
                     </div>
                     <div role="cell" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>

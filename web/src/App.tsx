@@ -1,26 +1,28 @@
-import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { refreshAccessToken } from './api/client';
 import { Toasts } from './components/ui';
 import { Login } from './pages/Login';
 import { ResetPassword } from './pages/ResetPassword';
 import { Setup } from './pages/Setup';
-import { Courses } from './pages/teacher/Courses';
-import { StudentDashboard } from './pages/student/Dashboard';
-import { Lobby } from './pages/student/Lobby';
-import { StudentResults } from './pages/student/Results';
-import { Submit } from './pages/student/Submit';
-import { Workspace } from './pages/student/Workspace';
-import { AuditLog } from './pages/teacher/AuditLog';
-import { TeacherDashboard } from './pages/teacher/Dashboard';
-import { ExamPicker } from './pages/teacher/ExamPicker';
-import { ExamWizard } from './pages/teacher/ExamWizard';
-import { Grading } from './pages/teacher/Grading';
-import { LiveMonitor } from './pages/teacher/LiveMonitor';
-import { QuestionBank } from './pages/teacher/QuestionBank';
-import { QuestionEditor } from './pages/teacher/QuestionEditor';
-import { TeacherResults } from './pages/teacher/Results';
 import { useAuthStore } from './stores/auth';
+
+// Pages load on demand: a student never downloads the teacher screens (or the reverse), so first load is much smaller.
+const Courses = lazy(() => import('./pages/teacher/Courses').then((m) => ({ default: m.Courses })));
+const StudentDashboard = lazy(() => import('./pages/student/Dashboard').then((m) => ({ default: m.StudentDashboard })));
+const Lobby = lazy(() => import('./pages/student/Lobby').then((m) => ({ default: m.Lobby })));
+const StudentResults = lazy(() => import('./pages/student/Results').then((m) => ({ default: m.StudentResults })));
+const Submit = lazy(() => import('./pages/student/Submit').then((m) => ({ default: m.Submit })));
+const Workspace = lazy(() => import('./pages/student/Workspace').then((m) => ({ default: m.Workspace })));
+const AuditLog = lazy(() => import('./pages/teacher/AuditLog').then((m) => ({ default: m.AuditLog })));
+const TeacherDashboard = lazy(() => import('./pages/teacher/Dashboard').then((m) => ({ default: m.TeacherDashboard })));
+const ExamPicker = lazy(() => import('./pages/teacher/ExamPicker').then((m) => ({ default: m.ExamPicker })));
+const ExamWizard = lazy(() => import('./pages/teacher/ExamWizard').then((m) => ({ default: m.ExamWizard })));
+const Grading = lazy(() => import('./pages/teacher/Grading').then((m) => ({ default: m.Grading })));
+const LiveMonitor = lazy(() => import('./pages/teacher/LiveMonitor').then((m) => ({ default: m.LiveMonitor })));
+const QuestionBank = lazy(() => import('./pages/teacher/QuestionBank').then((m) => ({ default: m.QuestionBank })));
+const QuestionEditor = lazy(() => import('./pages/teacher/QuestionEditor').then((m) => ({ default: m.QuestionEditor })));
+const TeacherResults = lazy(() => import('./pages/teacher/Results').then((m) => ({ default: m.TeacherResults })));
 
 function Splash() {
   return (
@@ -78,6 +80,7 @@ export function App() {
   }, []);
   return (
     <ErrorBoundary resetKey={loc.pathname}>
+      <Suspense fallback={<Splash />}>
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/reset" element={<ResetPassword />} />
@@ -104,6 +107,7 @@ export function App() {
         <Route path="/teacher/audit" element={<RequireRole role="teacher"><AuditLog /></RequireRole>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
       <Toasts />
     </ErrorBoundary>
   );

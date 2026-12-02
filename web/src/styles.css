@@ -112,3 +112,13 @@ body{margin:0;font-family:Inter,system-ui,sans-serif;color:var(--text)}.toast-st
 .cm-editor .cm-cursor{border-left-color:var(--ed-text)}
 .toast-stack{position:fixed;bottom:20px;right:20px;z-index:100;display:flex;flex-direction:column;gap:10px;max-width:420px}
 @media (max-width: 900px){ .hide-sm{display:none!important} }
+
+/* Student pages on phones: keep the header inside the screen. */
+@media (max-width: 560px) {
+  .st-head { padding: 8px 14px !important; gap: 8px !important; }
+  .st-head-left { gap: 10px !important; }
+  .st-main { padding: 18px 14px !important; }
+}
+@media (max-width: 560px) {
+  .st-head .nav-a { white-space: nowrap; }
+}
