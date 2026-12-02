@@ -16,6 +16,8 @@ WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
+# CA bundle for hosted PostgreSQL (Aiven): DATABASE_URL=...?sslmode=verify-full&sslrootcert=certs/aiven-ca.pem
+COPY certs ./certs
 USER node
 EXPOSE 4000
 CMD ["sh", "-c", "node dist/db/migrate.js && node dist/server.js"]
